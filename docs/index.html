@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Interactive projection of EU-27 industrial heat pump output to 2050, from a small machine-learning diffusion model trained on Eurostat data.">
+<meta name="author" content="Kaleb Kassa Lafebo">
+<title>Industrial Heat Pump Outlook</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+html{color-scheme:light}body{margin:0}
+
+/* Layout: control rail beside a stacked analysis column; summary tiles first, model card last */
+:root {
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --ink: #16202b;
+  --muted: #5b6673;
+  --line: #dde2e8;
+  --hp: #1f6fd1;          /* heat pump output */
+  --hp-band: rgba(31,111,209,.16);
+  --heat: #d2521c;        /* fossil / price signal */
+  --ceiling: #8a94a0;
+  --chip: #eaf1fb;
+  --font-display: "Archivo", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-data: "JetBrains Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f141a; --panel: #161d25; --ink: #e8edf2; --muted: #9aa6b2; --line: #2a3440;
+    --hp: #4f97f0; --hp-band: rgba(79,151,240,.20); --heat: #f07a45; --ceiling: #7b8794; --chip: #1c2a3b;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f141a; --panel: #161d25; --ink: #e8edf2; --muted: #9aa6b2; --line: #2a3440;
+  --hp: #4f97f0; --hp-band: rgba(79,151,240,.20); --heat: #f07a45; --ceiling: #7b8794; --chip: #1c2a3b;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 15px; line-height: 1.5;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 28px 48px;
+}
+.wrap { max-width: 1180px; margin: 0 auto; display: grid; gap: 20px; }
+header { display: grid; gap: 6px; }
+.eyebrow { font-family: var(--font-data); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+h1 { font-family: var(--font-display); font-weight: 800; font-size: clamp(28px, 4vw, 40px); line-height: 1.1; margin: 0; text-wrap: balance; }
+.lede { color: var(--muted); max-width: 70ch; margin: 0; }
+.lede strong { color: var(--ink); font-weight: 600; }
+.grid { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 880px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; min-width: 0; }
+.rail { display: grid; gap: 18px; position: sticky; top: calc(env(safe-area-inset-top, 0px) + 12px); }
+@media (max-width: 880px) { .rail { position: static; } }
+h2 { font-family: var(--font-display); font-weight: 700; font-size: 17px; margin: 0 0 4px; }
+.sub { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+.presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.presets button {
+  font: 500 13px var(--font-body); color: var(--ink); background: var(--chip); border: 1px solid transparent;
+  border-radius: 999px; padding: 6px 11px; cursor: pointer;
+}
+.presets button[aria-pressed="true"] { border-color: var(--hp); color: var(--hp); }
+.presets button:focus-visible, input:focus-visible, .seg button:focus-visible { outline: 2px solid var(--hp); outline-offset: 2px; }
+.ctrl { display: grid; gap: 6px; }
+.ctrl label { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 600; }
+.ctrl output { font-family: var(--font-data); font-weight: 500; color: var(--hp); font-variant-numeric: tabular-nums; }
+.ctrl small { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.ctrl input[type=range] { width: 100%; accent-color: var(--hp); }
+.tag { font: 500 10px var(--font-data); letter-spacing: .06em; text-transform: uppercase; color: var(--heat); border: 1px solid var(--heat); border-radius: 4px; padding: 0 4px; margin-left: 6px; vertical-align: 1px; }
+.seg { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { font: 500 12px var(--font-body); background: transparent; color: var(--muted); border: 0; padding: 8px 6px; cursor: pointer; line-height: 1.3; }
+.seg button[aria-pressed="true"] { background: var(--chip); color: var(--ink); }
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 640px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.tile { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: grid; gap: 2px; }
+.tile .k { font-size: 12px; color: var(--muted); }
+.tile .v { font-family: var(--font-display); font-weight: 800; font-size: 28px; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.tile .v small { font: 500 13px var(--font-body); color: var(--muted); margin-left: 3px; }
+.tile .r { font-family: var(--font-data); font-size: 11.5px; color: var(--muted); }
+.main { display: grid; gap: 20px; min-width: 0; }
+.chart-box { position: relative; height: 340px; }
+.chart-box.sm { height: 250px; }
+.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 760px) { .two { grid-template-columns: minmax(0, 1fr); } }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: var(--muted); margin-top: 10px; }
+.legend i { display: inline-block; width: 18px; height: 3px; vertical-align: middle; margin-right: 6px; border-radius: 2px; }
+.note { font-size: 12.5px; color: var(--muted); margin: 10px 0 0; }
+.note strong { color: var(--ink); }
+.card { display: grid; gap: 14px; }
+.card .cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+@media (max-width: 760px) { .card .cols { grid-template-columns: minmax(0, 1fr); } }
+.card h3 { font-family: var(--font-display); font-size: 14px; margin: 0 0 6px; }
+.card p, .card li { font-size: 13px; color: var(--muted); margin: 0; }
+.card ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.eq { font-family: var(--font-data); font-size: 12.5px; background: var(--chip); color: var(--ink); border-radius: 6px; padding: 10px 12px; overflow-x: auto; white-space: nowrap; }
+table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+td, th { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+th { color: var(--muted); font-weight: 500; }
+a { color: var(--hp); }
+footer { font-size: 12px; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="eyebrow">EU-27 · Industry · Eurostat 2014–2024 · projection to 2050</div>
+    <h1>Industrial Heat Pump Outlook</h1>
+    <p class="lede">A small data-driven diffusion model, trained on official EU statistics, that projects how much process heat industrial heat pumps could deliver by 2050. Move the policy levers to see how prices, carbon costs and non-price barriers change the path. <strong>Heat pumps delivered about 7.9 TWh in 2024, roughly 1% of the 722 TWh of industrial heat below 200 °C.</strong></p>
+  </header>
+
+  <div class="grid">
+    <aside class="rail panel" aria-label="Scenario controls">
+      <div>
+        <h2>Scenario</h2>
+        <p class="sub">Start from a preset, then fine-tune.</p>
+        <div class="presets" id="presets">
+          <button type="button" data-p="today" aria-pressed="true">Today's prices</button>
+          <button type="button" data-p="reform">Tax reform</button>
+          <button type="button" data-p="carbon">Strong carbon price</button>
+          <button type="button" data-p="push">Full policy push</button>
+          <button type="button" data-p="stall">Stalled</button>
+        </div>
+      </div>
+      <div class="ctrl">
+        <label for="ratio">Electricity / gas price ratio from 2030 <output id="ratioOut"></output></label>
+        <input id="ratio" type="range" min="1.5" max="4" step="0.05">
+        <small>Industrial prices excl. VAT. 2025 average: 2.58. Taxes and network charges move this ratio.</small>
+      </div>
+      <div class="ctrl">
+        <label for="co2">Extra carbon cost on gas <output id="co2Out"></output></label>
+        <input id="co2" type="range" min="0" max="200" step="5">
+        <small>€ per tCO₂ added on top of today's prices (0.202 tCO₂ per MWh of gas).</small>
+      </div>
+      <div class="ctrl">
+        <label for="mult"><span>Non-price barrier removal<span class="tag">assumption</span></span> <output id="multOut"></output></label>
+        <input id="mult" type="range" min="1" max="2" step="0.05">
+        <small>Scales the learned growth rate for standardised units, integration tools and de-risking. Not estimated from data.</small>
+      </div>
+      <div class="ctrl">
+        <span style="font-size:13px;font-weight:600">Market ceiling</span>
+        <div class="seg" id="ceiling">
+          <button type="button" data-k="bottomup">178 TWh<br><span style="font-size:11px">4 sectors, bottom-up</span></button>
+          <button type="button" data-k="sub200" aria-pressed="true">722 TWh<br><span style="font-size:11px">all heat &lt; 200 °C</span></button>
+        </div>
+      </div>
+    </aside>
+
+    <section class="main">
+      <div class="tiles" id="tiles"></div>
+
+      <div class="panel">
+        <h2>Heat delivered by industrial heat pumps, EU-27</h2>
+        <p class="sub">TWh of heat per year. Dots are Eurostat data; the line is the median of 400 bootstrap model runs and the band is the 10–90% range.</p>
+        <div class="chart-box"><canvas id="cMain" aria-label="Projection chart"></canvas></div>
+        <div class="legend">
+          <span><i style="background:var(--ink);height:8px;width:8px;border-radius:50%"></i>Eurostat (2014–2024)</span>
+          <span><i style="background:var(--hp)"></i>Projection, median</span>
+          <span><i style="background:var(--hp-band);height:10px"></i>10–90% range</span>
+          <span><i style="background:var(--heat);height:2px"></i>Hold-out test 2021–2024</span>
+        </div>
+        <p class="note" id="mainNote"></p>
+      </div>
+
+      <div class="two">
+        <div class="panel">
+          <h2>The price signal</h2>
+          <p class="sub">Electricity-to-gas price ratio for industry. Above the band, heat pumps rarely beat gas boilers on running cost.</p>
+          <div class="chart-box sm"><canvas id="cRatio" aria-label="Price ratio chart"></canvas></div>
+          <p class="note">Shaded: break-even ratio for a heat pump at COP 1.8–2.7 vs a 90% efficient boiler (ratio = COP / 0.9).</p>
+        </div>
+        <div class="panel">
+          <h2>Who reports it, 2023</h2>
+          <p class="sub">Industrial heat pump heat by country, TWh (Eurostat).</p>
+          <div class="chart-box sm"><canvas id="cCtry" aria-label="Country chart"></canvas></div>
+          <p class="note"><strong>Data gap:</strong> Spain reports about 70% of the EU total, while Germany, France and the Netherlands report almost nothing. This reflects reporting practice, not real deployment, and is why a dedicated EU heat dashboard is needed.</p>
+        </div>
+      </div>
+
+      <div class="panel card">
+        <h2>Model card</h2>
+        <div class="eq">H<sub>t+1</sub> = H<sub>t</sub> + r<sub>t</sub> · H<sub>t</sub> · (1 − H<sub>t</sub>/K),&nbsp;&nbsp;&nbsp; r<sub>t</sub> = m · [ r<sub>0</sub> + β · (R<sub>t</sub> − R̄) ] + ε<sub>t</sub></div>
+        <div class="cols">
+          <div>
+            <h3>What it learns</h3>
+            <ul id="params"></ul>
+          </div>
+          <div>
+            <h3>How it was tested</h3>
+            <ul id="valid"></ul>
+          </div>
+          <div>
+            <h3>Limits</h3>
+            <ul>
+              <li>Eleven years of consistent EU data, so the model is deliberately small. A deep-learning model would overfit and cannot extrapolate to 2050.</li>
+              <li>Heat output is ambient heat × COP/(COP − 1) with COP = 3; real COPs vary by site.</li>
+              <li>The price effect is uncertain: its 90% interval includes zero. Deployment so far has barely responded to prices, which points to non-price barriers.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <footer>
+    Data: Eurostat <a href="https://ec.europa.eu/eurostat/databrowser/view/nrg_bal_c/default/table" target="_blank" rel="noopener">nrg_bal_c</a> (ambient heat from heat pumps, industry final consumption),
+    <a href="https://ec.europa.eu/eurostat/databrowser/view/nrg_pc_205/default/table" target="_blank" rel="noopener">nrg_pc_205</a> and
+    <a href="https://ec.europa.eu/eurostat/databrowser/view/nrg_pc_203/default/table" target="_blank" rel="noopener">nrg_pc_203</a> (non-household electricity and gas prices, excl. VAT), retrieved Nov 2026.
+    Ceilings: EHPA (2025) and Marina et al. (2021).<br>Model and dashboard by <strong>Kaleb Kassa Lafebo</strong> · Source code and method: <a href="https://github.com/Kaleb-kass/industrial-heat-pump-outlook" target="_blank" rel="noopener">github.com/Kaleb-kass/industrial-heat-pump-outlook</a>
+  </footer>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+const M = {"cop": 3.0, "K": {"bottomup": 178, "sub200": 722}, "ref_ratio": 3.136, "history": {"2005": 0.497, "2006": 0.557, "2007": 0.555, "2008": 0.573, "2009": 0.631, "2010": 0.713, "2011": 0.791, "2012": 0.862, "2013": 0.941, "2014": 3.13, "2015": 3.478, "2016": 3.896, "2017": 4.324, "2018": 5.01, "2019": 5.526, "2020": 6.077, "2021": 6.626, "2022": 6.536, "2023": 7.348, "2024": 7.886}, "ratio": {"2007": 2.561, "2008": 2.412, "2009": 2.775, "2010": 2.86, "2011": 2.811, "2012": 2.782, "2013": 2.659, "2014": 2.847, "2015": 2.984, "2016": 3.241, "2017": 3.403, "2018": 3.166, "2019": 3.318, "2020": 3.718, "2021": 3.397, "2022": 2.561, "2023": 2.727, "2024": 2.681, "2025": 2.584, "2026": 2.54}, "pel": {"2007": 0.0977, "2008": 0.1082, "2009": 0.1123, "2010": 0.1124, "2011": 0.1202, "2012": 0.128, "2013": 0.131, "2014": 0.131, "2015": 0.1273, "2016": 0.121, "2017": 0.1205, "2018": 0.1192, "2019": 0.1284, "2020": 0.1307, "2021": 0.1469, "2022": 0.2237, "2023": 0.233, "2024": 0.201, "2025": 0.1945, "2026": 0.1862}, "pgas": {"2007": 0.0382, "2008": 0.0449, "2009": 0.0404, "2010": 0.0393, "2011": 0.0427, "2012": 0.046, "2013": 0.0493, "2014": 0.046, "2015": 0.0427, "2016": 0.0374, "2017": 0.0354, "2018": 0.0377, "2019": 0.0387, "2020": 0.0352, "2021": 0.0432, "2022": 0.0873, "2023": 0.0854, "2024": 0.0749, "2025": 0.0752, "2026": 0.0733}, "fit": {"r0": 0.09833, "beta": -0.02483, "resid_sd": 0.0472, "r0_ci": [0.0727, 0.1205], "beta_ci": [-0.0985, 0.0458]}, "holdout": {"pred": {"2021": 6.911, "2022": 7.778, "2023": 8.513, "2024": 9.369}, "mape": 14.5}, "draws": [[0.09538, -0.04672], [0.06094, -0.13196], [0.09745, -0.02297], [0.10795, -0.02751], [0.07611, -0.06787], [0.09617, -0.07594], [0.10284, 0.05522], [0.10645, -0.04416], [0.08507, -0.05549], [0.11587, -0.01991], [0.06303, -0.11358], [0.10183, -0.11738], [0.09616, -0.03615], [0.10534, -0.02051], [0.10614, 0.00202], [0.09342, -0.03667], [0.11573, 0.01838], [0.07322, -0.08865], [0.11265, 0.03504], [0.1107, 0.01979], [0.08081, -0.00998], [0.0694, -0.14328], [0.09513, -0.09181], [0.09186, -0.04735], [0.08707, -0.06358], [0.11742, -0.02822], [0.09167, 0.00647], [0.08541, -0.08605], [0.10087, 0.00571], [0.11298, 0.00867], [0.12976, 0.02468], [0.06888, -0.0188], [0.10778, 0.02786], [0.12335, 0.04874], [0.09664, 0.01373], [0.08248, -0.06043], [0.10049, -0.0482], [0.10331, -0.03346], [0.11076, 0.00735], [0.09922, -0.06426], [0.09131, 0.00533], [0.10701, -0.00478], [0.07752, -0.07235], [0.09712, -0.03809], [0.10647, 0.04572], [0.10168, -0.00509], [0.07035, -0.11432], [0.08553, -0.06482], [0.09602, -0.05752], [0.09454, -0.01307], [0.10576, -0.0086], [0.07476, -0.07918], [0.13226, 0.09209], [0.11005, -0.0429], [0.09583, -0.06188], [0.08934, -0.05022], [0.10925, -0.02876], [0.11506, 0.03832], [0.10422, -0.02285], [0.09377, -0.01646], [0.08705, -0.04753], [0.1044, -0.03667], [0.11834, 0.01831], [0.09223, -0.01516], [0.0931, -0.02026], [0.09805, -0.04253], [0.09292, -0.04402], [0.08407, -0.00905], [0.0704, -0.09755], [0.06238, -0.09074], [0.10896, -0.03625], [0.07076, -0.04151], [0.0791, -0.08291], [0.06767, -0.06434], [0.1055, -0.03798], [0.08146, -0.05549], [0.0984, 0.0134], [0.08583, -0.04476], [0.10797, -0.02984], [0.09675, -0.0287], [0.08753, -0.01341], [0.0916, -0.0414], [0.1075, -0.02804], [0.08666, -0.07373], [0.10424, -0.01649], [0.10353, -0.01161], [0.08212, -0.05496], [0.10229, -0.05419], [0.08294, -0.10277], [0.07965, -0.04098], [0.09966, -0.05352], [0.08694, -0.0277], [0.11015, 0.01712], [0.10232, -0.00703], [0.10132, 0.02149], [0.09277, -0.00683], [0.10806, 0.01436], [0.11132, 0.02425], [0.08112, 0.00194], [0.1069, 0.03164], [0.07347, -0.08984], [0.10935, -0.02606], [0.12058, 0.0055], [0.08125, -0.0815], [0.09602, -0.05375], [0.09705, 0.02986], [0.08068, -0.02451], [0.08983, -0.08687], [0.0969, -1e-05], [0.10691, -0.02656], [0.1177, 0.08943], [0.09427, -0.03632], [0.10819, -0.02762], [0.06924, -0.03725], [0.10401, -0.01923], [0.12449, 0.05606], [0.10979, 0.02777], [0.12395, -0.00275], [0.10522, 0.00437], [0.08273, -0.04372], [0.07096, -0.04197], [0.08346, -0.08116], [0.09608, 0.01285], [0.08647, -0.05173], [0.08931, -0.02069], [0.09671, -0.05296], [0.11702, 0.04422], [0.07707, -0.04855], [0.09353, -0.03233], [0.10351, -0.01101], [0.0983, -0.03946], [0.09233, -0.02992], [0.11556, -0.01994], [0.08132, -0.05636], [0.07979, -0.09948], [0.12277, 0.09712], [0.11298, 0.02791], [0.09289, -0.02351], [0.12359, 0.04789], [0.09431, -0.00482], [0.12734, 0.0216], [0.08761, -0.07365], [0.08372, -0.01227], [0.11405, 0.02816], [0.06503, -0.09327], [0.10528, 0.01359], [0.09661, -0.04933], [0.11334, 0.01944], [0.1107, -0.02691], [0.10124, -0.05002], [0.10827, 0.00561], [0.10143, 0.02349], [0.09919, -0.03273], [0.08836, -0.06144], [0.10706, -0.02625], [0.09073, -0.04893], [0.09411, 0.03509], [0.09947, -0.05075], [0.1144, -0.01244], [0.07997, -0.07561], [0.11134, -0.02957], [0.08397, -0.05162], [0.10943, 0.0489], [0.10896, -0.03027], [0.09833, -0.02483], [0.11085, -0.02401], [0.08953, -0.02312], [0.06714, -0.09242], [0.09262, -0.0119], [0.10425, -0.01479], [0.10225, 0.00954], [0.1076, -0.02833], [0.07278, -0.07344], [0.07705, -0.06965], [0.07949, -0.05529], [0.11535, -0.00064], [0.10755, 0.01294], [0.1301, -0.01143], [0.08356, -0.08039], [0.11137, 0.02073], [0.10882, 0.01638], [0.11178, -0.03212], [0.08459, -0.01577], [0.11323, 0.07694], [0.095, -0.05758], [0.10317, -0.05323], [0.07706, -0.11057], [0.09312, -0.04672], [0.11463, -0.0193], [0.08839, -0.07993], [0.09885, -0.01121], [0.10089, -0.04668], [0.12687, 0.05659], [0.11563, 0.03973], [0.12984, 0.06084], [0.09693, 0.00486], [0.0949, -0.0476], [0.09928, -0.00227], [0.08175, -0.03292], [0.09182, -0.02242], [0.09275, -0.06998], [0.09095, -0.01756], [0.10694, 0.00679], [0.10063, -0.00581], [0.07283, -0.0672], [0.09063, -0.00779], [0.08702, -0.05679], [0.11386, -0.02217], [0.1082, -0.02741], [0.08142, -0.07735], [0.0957, -0.04567], [0.07148, -0.01624], [0.08825, -0.00649], [0.09375, -0.00581], [0.09396, -0.02929], [0.11289, -0.01921], [0.11329, 0.04959], [0.0732, -0.08482], [0.11795, -0.03843], [0.11586, -0.01648], [0.10966, -0.02487], [0.09977, -0.02012], [0.09961, 0.00499], [0.09275, -0.04117], [0.09936, -0.06709], [0.08961, -0.01332], [0.08635, -0.04015], [0.12072, 0.01948], [0.08771, -0.02722], [0.09873, -0.05814], [0.12041, 0.03689], [0.08953, -0.08395], [0.10887, -0.02605], [0.10643, -0.02941], [0.12103, -0.15895], [0.10149, -0.04931], [0.08955, -0.05976], [0.10833, -0.00081], [0.12083, 0.05622], [0.09275, -0.02058], [0.09618, -0.05612], [0.10453, 0.00938], [0.10173, -0.0661], [0.11388, -0.02154], [0.09254, -0.06222], [0.10156, -0.02942], [0.11645, 0.00627], [0.10928, -0.02868], [0.1288, 0.01092], [0.10956, 0.00864], [0.09867, -0.05622], [0.08735, -0.04621], [0.11212, 0.04769], [0.11253, 0.03194], [0.10178, 0.00835], [0.09952, -0.02726], [0.1107, 0.00548], [0.08794, -0.01985], [0.11651, 0.0619], [0.10774, 0.02378], [0.07736, -0.10814], [0.09418, 0.01155], [0.10723, 0.01988], [0.09383, -0.01982], [0.09663, -0.00623], [0.11371, -0.00453], [0.08771, -0.03368], [0.09317, -0.03297], [0.11063, 0.00125], [0.09537, -0.00827], [0.07518, -0.09939], [0.10182, -0.00512], [0.10439, -0.03566], [0.10896, 0.06644], [0.10613, 0.01018], [0.10918, -0.00822], [0.11504, 0.08521], [0.10038, 0.00187], [0.09296, -0.03351], [0.08019, -0.054], [0.08194, -0.05753], [0.09315, -0.04936], [0.10809, -0.00169], [0.09735, 0.01735], [0.09874, -0.06338], [0.08453, -0.15306], [0.11536, 0.00221], [0.10603, 0.01397], [0.12048, 0.05353], [0.09547, -0.00595], [0.11023, -0.01506], [0.11062, 0.00564], [0.11195, -0.03822], [0.08238, -0.07593], [0.08004, -0.09336], [0.10196, 0.0305], [0.07636, -0.03606], [0.10287, -0.01196], [0.05569, -0.10095], [0.10884, -0.02993], [0.08075, -0.02012], [0.09983, -0.11165], [0.11693, -0.0214], [0.0905, -0.07008], [0.09227, -0.09267], [0.09815, -0.06217], [0.09922, -0.06426], [0.0887, -0.12996], [0.1224, 0.02502], [0.09941, -0.0077], [0.1114, 0.01283], [0.09625, -0.02192], [0.08662, -0.02894], [0.09284, -0.11171], [0.09159, -0.04008], [0.06691, -0.09091], [0.10476, -0.04458], [0.10169, 0.0211], [0.0786, -0.07416], [0.09437, -0.03653], [0.08487, -0.02442], [0.1082, 0.07491], [0.0728, -0.04786], [0.11074, -0.00295], [0.09042, -0.07819], [0.1125, -0.04422], [0.08185, -0.0452], [0.0883, -0.02216], [0.08633, -0.09848], [0.09284, -0.05373], [0.10556, -0.0081], [0.10904, 0.00544], [0.08886, -0.04762], [0.10845, -0.0274], [0.09574, -0.05168], [0.08184, -0.0714], [0.08049, -0.07476], [0.11101, 0.01206], [0.0563, -0.07345], [0.07887, -0.09538], [0.1149, 0.02174], [0.10406, -0.0117], [0.09045, -0.01858], [0.09875, -0.0163], [0.09139, 0.00362], [0.10728, -0.02722], [0.09706, -0.03233], [0.08435, -0.13469], [0.07894, -0.09131], [0.0992, -0.02267], [0.12367, 0.00375], [0.09904, 0.02488], [0.12449, 0.01246], [0.12168, 0.03671], [0.09146, -0.04668], [0.08776, -0.06639], [0.08549, -0.25011], [0.09765, -0.02746], [0.08727, -0.02835], [0.10641, 0.02233], [0.106, -0.01038], [0.09521, -0.04429], [0.08331, -0.06648], [0.08974, -0.03362], [0.06582, -0.01179], [0.10618, 0.01663], [0.10014, 0.04212], [0.09388, -0.0645], [0.08306, -0.04362], [0.11466, -0.02706], [0.08785, -0.04675], [0.10421, -0.00541], [0.09106, -0.00156], [0.10378, -0.01447], [0.10978, 0.09256], [0.09547, -0.01105], [0.10341, -0.03721], [0.11234, 0.01936], [0.096, -0.01074], [0.10947, -0.02681], [0.10514, -0.01988], [0.11292, -0.01848], [0.10978, 0.00773], [0.08812, -0.04099], [0.09232, -0.03246], [0.10311, -0.04293], [0.08787, -0.03781], [0.10897, -0.02906], [0.10967, -0.02959], [0.10059, 0.0379], [0.0637, -0.08539], [0.09008, -0.0486], [0.08846, -0.01169], [0.06755, -0.16182], [0.10052, 0.0285], [0.08751, -0.0456], [0.0991, -0.0258], [0.09977, 0.00213], [0.11662, -0.00762], [0.08413, -0.10739]], "countries2023": [["Spain", 5.382], ["Norway", 1.349], ["Czechia", 0.775], ["Hungary", 0.339], ["Germany", 0.231], ["Austria", 0.189], ["Denmark", 0.168], ["Italy", 0.143], ["Slovakia", 0.04], ["Lithuania", 0.038], ["Belgium", 0.036]]};
+const START_YEAR = 2024, END_YEAR = 2050, GAS_2026 = M.pgas[2026], EF = 0.000202; // € per kWh per €/tCO2
+const PRESETS = {
+  today:  { ratio: 2.6,  co2: 0,   mult: 1.0 },
+  reform: { ratio: 2.0,  co2: 0,   mult: 1.0 },
+  carbon: { ratio: 2.6,  co2: 120, mult: 1.0 },
+  push:   { ratio: 2.0,  co2: 120, mult: 1.6 },
+  stall:  { ratio: 3.4,  co2: 0,   mult: 0.85 }
+};
+const state = { ...PRESETS.today, K: 'sub200' };
+
+const $ = id => document.getElementById(id);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const fmt = (v, d = 0) => v.toLocaleString('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d });
+
+function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function gauss(rnd) { let u = 0, v = 0; while (!u) u = rnd(); while (!v) v = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+
+function ratioPath() {
+  // effective ratio per year: ramps linearly from the 2026 level to the target by 2030, carbon cost phases in the same way
+  const r26 = M.ratio[2026], out = {};
+  for (let y = 2025; y <= END_YEAR; y++) {
+    const w = Math.min(1, Math.max(0, (y - 2026) / 4));
+    const base = y <= 2026 ? (M.ratio[y] ?? r26) : r26 + (state.ratio - r26) * w;
+    const add = state.co2 * EF * w;
+    out[y] = base * GAS_2026 / (GAS_2026 + add);
+  }
+  return out;
+}
+
+function simulate() {
+  const K = M.K[state.K], path = ratioPath(), rnd = mulberry32(7), years = [];
+  for (let y = START_YEAR; y <= END_YEAR; y++) years.push(y);
+  const runs = M.draws.map(([r0, beta]) => {
+    let h = M.history[START_YEAR]; const series = [h];
+    for (let y = START_YEAR; y < END_YEAR; y++) {
+      const R = path[y + 1] ?? path[END_YEAR];
+      let r = state.mult * (r0 + beta * (R - M.ref_ratio)) + M.fit.resid_sd * gauss(rnd);
+      r = Math.max(-0.15, r);
+      h = Math.max(0.1, h + r * h * (1 - h / K));
+      series.push(h);
+    }
+    return series;
+  });
+  const q = (arr, p) => { const s = [...arr].sort((a, b) => a - b); const i = (s.length - 1) * p, lo = Math.floor(i); return s[lo] + (s[Math.ceil(i)] - s[lo]) * (i - lo); };
+  const med = [], lo = [], hi = [];
+  years.forEach((_, i) => { const col = runs.map(r => r[i]); med.push(q(col, .5)); lo.push(q(col, .1)); hi.push(q(col, .9)); });
+  return { years, med, lo, hi, K, path };
+}
+
+let charts = {};
+function baseOpts(yTitle) {
+  const ink = css('--muted'), line = css('--line');
+  return {
+    responsive: true, maintainAspectRatio: false, animation: { duration: 250 },
+    interaction: { mode: 'index', intersect: false },
+    plugins: { legend: { display: false }, tooltip: { backgroundColor: css('--panel'), titleColor: css('--ink'), bodyColor: css('--ink'), borderColor: line, borderWidth: 1, padding: 10, bodyFont: { family: 'JetBrains Mono' } } },
+    scales: {
+      x: { type: 'linear', ticks: { color: ink, stepSize: 5, callback: v => v }, grid: { display: false }, border: { color: line } },
+      y: { ticks: { color: ink }, grid: { color: line }, border: { display: false }, title: { display: !!yTitle, text: yTitle, color: ink, font: { size: 11 } } }
+    }
+  };
+}
+
+function drawMain(sim) {
+  const hp = css('--hp'), band = css('--hp-band'), heat = css('--heat'), ink = css('--ink'), ceil = css('--ceiling');
+  const hist = Object.entries(M.history).filter(([y]) => +y >= 2014).map(([y, v]) => ({ x: +y, y: v }));
+  const pt = (arr) => sim.years.map((y, i) => ({ x: y, y: arr[i] }));
+  const hold = [{ x: 2020, y: M.history[2020] }, ...Object.entries(M.holdout.pred).map(([y, v]) => ({ x: +y, y: v }))];
+  const data = { datasets: [
+    { label: '90th percentile', data: pt(sim.hi), borderWidth: 0, pointRadius: 0, fill: false, order: 10 },
+    { label: '10th percentile', data: pt(sim.lo), borderWidth: 0, pointRadius: 0, backgroundColor: band, fill: '-1', order: 10 },
+    { label: 'Median projection', data: pt(sim.med), borderColor: hp, borderWidth: 2.5, pointRadius: 0, fill: false, tension: .2, order: 2 },
+    { label: 'Hold-out prediction', data: hold, borderColor: heat, borderWidth: 1.5, borderDash: [5, 4], pointRadius: 0, fill: false, order: 1 },
+    { label: 'Eurostat', data: hist, type: 'scatter', order: 0, backgroundColor: ink, borderColor: css('--panel'), borderWidth: 1.5, pointRadius: 4 },
+  ]};
+  const o = baseOpts('TWh / year');
+  o.scales.x.min = 2014; o.scales.x.max = 2050; o.scales.y.min = 0;
+  o.plugins.tooltip.callbacks = { title: items => String(items[0].parsed.x), label: c => ` ${c.dataset.label}: ${fmt(c.parsed.y, 1)} TWh` };
+  o.plugins.tooltip.filter = c => c.dataset.label !== '90th percentile' || true;
+  if (charts.main) charts.main.destroy();
+  charts.main = new Chart($('cMain'), { type: 'line', data, options: o });
+}
+
+function drawRatio(sim) {
+  const heat = css('--heat'), hp = css('--hp'), line = css('--line');
+  const hist = Object.entries(M.ratio).map(([y, v]) => ({ x: +y, y: v }));
+  const scen = Object.entries(sim.path).filter(([y]) => +y >= 2026).map(([y, v]) => ({ x: +y, y: v }));
+  const bandLo = [{ x: 2007, y: 2.0 }, { x: 2050, y: 2.0 }], bandHi = [{ x: 2007, y: 3.0 }, { x: 2050, y: 3.0 }];
+  const o = baseOpts('ratio'); o.scales.x.min = 2007; o.scales.x.max = 2050; o.scales.y.min = 1; o.scales.y.max = 4;
+  o.plugins.tooltip.callbacks = { title: items => String(items[0].parsed.x), label: c => ` ${c.dataset.label}: ${fmt(c.parsed.y, 2)}` };
+  o.plugins.tooltip.filter = c => !c.dataset.label.startsWith('Break');
+  if (charts.ratio) charts.ratio.destroy();
+  charts.ratio = new Chart($('cRatio'), { type: 'line', options: o, data: { datasets: [
+    { label: 'Break-even high', data: bandHi, borderWidth: 0, pointRadius: 0, fill: false, order: 10 },
+    { label: 'Break-even low', data: bandLo, borderWidth: 0, pointRadius: 0, fill: '-1', backgroundColor: css('--chip'), order: 10 },
+    { label: 'Eurostat', data: hist, borderColor: heat, borderWidth: 2, pointRadius: 2, pointBackgroundColor: heat, fill: false, order: 1 },
+    { label: 'Scenario (effective)', data: scen, borderColor: hp, borderWidth: 2, borderDash: [5, 4], pointRadius: 0, fill: false, order: 0 }
+  ]}});
+}
+
+function drawCountries() {
+  const o = baseOpts(''); o.indexAxis = 'y';
+  o.scales = { x: { ticks: { color: css('--muted') }, grid: { color: css('--line') }, border: { display: false } }, y: { ticks: { color: css('--ink') }, grid: { display: false }, border: { color: css('--line') } } };
+  o.plugins.tooltip.callbacks = { label: c => ` ${fmt(c.parsed.x, 2)} TWh` };
+  if (charts.ctry) charts.ctry.destroy();
+  const rows = M.countries2023.slice(0, 9);
+  charts.ctry = new Chart($('cCtry'), { type: 'bar', options: o, data: {
+    labels: rows.map(r => r[0]),
+    datasets: [{ data: rows.map(r => r[1]), backgroundColor: rows.map(r => r[0] === 'Spain' ? css('--heat') : css('--hp')), borderRadius: 4, barThickness: 14 }]
+  }});
+}
+
+function tiles(sim) {
+  const at = y => sim.years.indexOf(y);
+  const t = (k, y, extra) => { const i = at(y); return `<div class="tile"><span class="k">${k}</span><span class="v">${fmt(sim.med[i], 0)}<small>TWh</small></span><span class="r">range ${fmt(sim.lo[i], 0)}–${fmt(sim.hi[i], 0)}${extra || ''}</span></div>`; };
+  const i50 = at(2050), share = sim.med[i50] / sim.K * 100;
+  const cagr = (Math.pow(sim.med[i50] / M.history[2024], 1 / 26) - 1) * 100;
+  $('tiles').innerHTML = t('2030', 2030) + t('2040', 2040) + t('2050', 2050) +
+    `<div class="tile"><span class="k">2050 share of ceiling</span><span class="v">${fmt(share, 0)}<small>%</small></span><span class="r">growth ${fmt(cagr, 1)}% / yr from 2024</span></div>`;
+  const reach = sim.years.find((y, i) => sim.med[i] >= 0.5 * sim.K);
+  $('mainNote').innerHTML = `<strong>Reading:</strong> under this scenario heat pumps deliver about ${fmt(sim.med[i50], 0)} TWh in 2050, ${fmt(share, 0)}% of the ${sim.K} TWh ceiling. ` +
+    (reach ? `Half the ceiling is reached in ${reach}.` : `Half the ceiling is not reached before 2050.`);
+}
+
+function cardText() {
+  const f = M.fit;
+  $('params').innerHTML = `<li>Base growth r<sub>0</sub> = ${fmt(f.r0 * 100, 1)}% / yr (90% CI ${fmt(f.r0_ci[0] * 100, 1)}–${fmt(f.r0_ci[1] * 100, 1)}%).</li>
+    <li>Price effect β = ${fmt(f.beta, 3)} per unit of ratio (90% CI ${fmt(f.beta_ci[0], 3)} to ${fmt(f.beta_ci[1], 3)}).</li>
+    <li>Year-to-year noise σ = ${fmt(f.resid_sd * 100, 1)} percentage points.</li>
+    <li>Fitted by least squares on 2014–2023 growth, then bootstrapped 400 times.</li>`;
+  const p = M.holdout.pred;
+  $('valid').innerHTML = `<li>Trained on 2014–2019 only, then asked to predict 2021–2024.</li>
+    <li>Error on unseen years: ${fmt(M.holdout.mape, 1)}% (MAPE).</li>
+    <li>It overshoots 2022 to 2024 (${fmt(p[2024], 1)} vs ${fmt(M.history[2024], 1)} TWh), when the energy crisis slowed investment.</li>
+    <li>Ambient-heat data × COP/(COP − 1) gives 7.3 TWh for 2023, matching EHPA's independent estimate of about 7 TWh.</li>`;
+}
+
+function syncControls() {
+  $('ratio').value = state.ratio; $('co2').value = state.co2; $('mult').value = state.mult;
+  $('ratioOut').textContent = fmt(state.ratio, 2);
+  $('co2Out').textContent = `€${fmt(state.co2)}`;
+  $('multOut').textContent = `×${fmt(state.mult, 2)}`;
+  document.querySelectorAll('#ceiling button').forEach(b => b.setAttribute('aria-pressed', b.dataset.k === state.K));
+}
+
+function render() {
+  syncControls();
+  if (typeof Chart === 'undefined') return;
+  const sim = simulate();
+  tiles(sim); drawMain(sim); drawRatio(sim);
+}
+
+document.querySelectorAll('#presets button').forEach(b => b.addEventListener('click', () => {
+  Object.assign(state, PRESETS[b.dataset.p]);
+  document.querySelectorAll('#presets button').forEach(x => x.setAttribute('aria-pressed', x === b));
+  render();
+}));
+[['ratio', 'ratio'], ['co2', 'co2'], ['mult', 'mult']].forEach(([id, key]) => $(id).addEventListener('input', e => {
+  state[key] = parseFloat(e.target.value);
+  document.querySelectorAll('#presets button').forEach(x => x.setAttribute('aria-pressed', 'false'));
+  render();
+}));
+document.querySelectorAll('#ceiling button').forEach(b => b.addEventListener('click', () => { state.K = b.dataset.k; render(); }));
+
+function boot() {
+  if (typeof Chart !== 'undefined') {
+    Chart.defaults.font.family = 'Inter, Segoe UI, system-ui, sans-serif';
+    Chart.defaults.font.size = 11.5;
+  }
+  cardText(); render(); if (typeof Chart !== 'undefined') drawCountries();
+}
+boot();
+const mq = window.matchMedia('(prefers-color-scheme: dark)');
+const redraw = () => { render(); if (typeof Chart !== 'undefined') drawCountries(); };
+mq.addEventListener ? mq.addEventListener('change', redraw) : mq.addListener(redraw);
+new MutationObserver(redraw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+</script>
+</body>
+</html>

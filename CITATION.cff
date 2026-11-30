@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "If you use this model or dashboard, please cite it as below."
+title: "Industrial Heat Pump Outlook (EU-27, to 2050)"
+authors:
+  - family-names: "Kassa Lafebo"
+    given-names: "Kaleb"
+date-released: 2026-11-30
+url: "https://github.com/Kaleb-kass/industrial-heat-pump-outlook"
+license: MIT
